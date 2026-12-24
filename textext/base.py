@@ -25,6 +25,7 @@ from .utility import ChangeToTemporaryDirectory, CycleBufferHandler, MyLogger, N
     exec_command, version_greater_or_equal_than, TemporaryDirectory
 from .errors import *
 from . import mathmode
+from . import trust
 
 with open(os.path.join(os.path.dirname(__file__), "VERSION")) as version_file:
     __version__ = version_file.readline().strip()
@@ -98,6 +99,7 @@ class TexText(inkex.EffectExtension):
 
         self.config = Settings(directory=defaults.textext_config_path)
         self.cache = Cache(directory=defaults.textext_config_path)
+        self.node_key = trust.load_key(defaults.textext_config_path)
         previous_exit_code = self.cache.get("previous_exit_code", None)
 
         if previous_exit_code is None:
@@ -202,6 +204,8 @@ class TexText(inkex.EffectExtension):
             node_math_mode = node.get_meta("mathmode", "off")
             new_node = self._do_convert_one(text, preamble_file, scale, alignment, self.options.tex_command,
                                             math_mode=node_math_mode)
+            if node.is_signed(self.node_key):
+                new_node.sign(self.node_key)
             self._replace_node(node, new_node, scale, alignment, scale)
 
     def effect(self):
@@ -323,6 +327,7 @@ class TexText(inkex.EffectExtension):
                                       self.requirements_checker.available_tex_to_pdf_converters.keys())),
                                     gui_config=gui_config)
                 asker.current_math_mode = current_math_mode
+                asker.needs_approval = old_svg_ele is not None and not old_svg_ele.is_signed(self.node_key)
 
                 if error_thrown_by_get_old:
                     asker.show_error_dialog("TexText Error", "Error with user selection",
@@ -362,6 +367,8 @@ class TexText(inkex.EffectExtension):
                     new_text = text
                 else:
                     new_text = self.options.text
+                # Nobody is asked here, so recompiling a node from elsewhere must not mark it as the user's own
+                sign = self.options.text != "" or old_svg_ele is None or old_svg_ele.is_signed(self.node_key)
                 self.do_convert(new_text,
                                 self.options.preamble_file,
                                 self.options.scale_factor,
@@ -370,7 +377,8 @@ class TexText(inkex.EffectExtension):
                                 self.options.tex_command,
                                 original_scale=current_scale,
                                 math_mode=(old_svg_ele.get_meta("mathmode", "off")
-                                           if old_svg_ele is not None else "off")
+                                           if old_svg_ele is not None else "off"),
+                                sign=sign
                                 )
 
     @staticmethod
@@ -520,7 +528,7 @@ class TexText(inkex.EffectExtension):
             self.replace_node(old_svg_ele, tt_node)
 
     def do_convert(self, text, preamble_file, user_scale_factor, old_svg_ele, alignment, tex_command,
-                   original_scale=None, math_mode="off"):
+                   original_scale=None, math_mode="off", sign=True):
         """
         Does the conversion using the selected converter.
 
@@ -531,6 +539,7 @@ class TexText(inkex.EffectExtension):
         :param alignment:
         :param tex_command: The tex command to be used for tex -> pdf ("pdflatex", "xelatex", "lualatex")
         :param original_scale Scale factor of old node
+        :param (bool) sign: mark the new node as compiled by this user (see trust.py)
         """
         with logger.debug("TexText.do_convert"):
             with logger.debug("args:"):
@@ -546,6 +555,8 @@ class TexText(inkex.EffectExtension):
 
             tt_node = self._do_convert_one(text, preamble_file, user_scale_factor, alignment, tex_command,
                                            math_mode=math_mode)
+            if sign:
+                tt_node.sign(self.node_key)
 
             # Place new node in document
             if old_svg_ele is None:
@@ -922,6 +933,18 @@ class TexTextElement(inkex.Group):
             if default is not None:
                 return default
             raise attr_error
+
+    def _signed_values(self):
+        return (self.get_meta_text(), self.get_meta("preamble", ""), self.get_meta("texconverter", ""),
+                self.get_meta("mathmode", "off"))
+
+    def sign(self, key):
+        """Mark this node as compiled by the user who owns the key (see trust.py)"""
+        if key:
+            self.set_meta("signature", trust.sign(key, *self._signed_values()))
+
+    def is_signed(self, key):
+        return trust.is_signed(key, self.get_meta("signature", ""), *self._signed_values())
 
     def get_all_info(self):
         text = self.get_meta_text()

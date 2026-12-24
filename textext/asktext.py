@@ -113,6 +113,23 @@ class AskText(object):
         self._window = None
         # textext-improved: math mode of the node being edited; base.py sets it after construction
         self.current_math_mode = mathmode.DEFAULT_MATH_MODE
+        # textext-improved: True while the node's code came from elsewhere and the user hasn't agreed to
+        # compile it; base.py sets it after construction
+        self.needs_approval = False
+
+    APPROVAL_TITLE = "Compile this code?"
+    APPROVAL_QUESTION = ("This node wasn't compiled by you on this computer, so its code may come from someone "
+                         "else. LaTeX code can read files on your computer. Read it before you compile it.")
+
+    def approve_compile(self):
+        """Ask once before the code of a node from elsewhere is compiled. Returns True if it may be compiled."""
+        if self.needs_approval and self._ask_approval():
+            self.needs_approval = False
+        return not self.needs_approval
+
+    def _ask_approval(self):
+        """Show APPROVAL_QUESTION; return True if the user agrees"""
+        raise NotImplementedError()
 
     def ask(self, callback, preview_callback=None):
         """
@@ -375,7 +392,13 @@ def load_asktext_tk():
             self._root.mainloop()
             return self._gui_config
 
+        def _ask_approval(self):
+            return TkMsgBoxes.askyesno(self.APPROVAL_TITLE, self.APPROVAL_QUESTION, icon="warning", default="no",
+                                       parent=self._root)
+
         def cb_ok(self, widget=None, data=None):
+            if not self.approve_compile():
+                return
             try:
                 self.global_scale_factor = float(self._scale.get())
             except ValueError:
@@ -964,7 +987,21 @@ def load_asktext_gtk(use_gtk_source=None):
 
             return False
 
+        def _ask_approval(self):
+            dlg = Gtk.MessageDialog(self._window, Gtk.DialogFlags.MODAL, Gtk.MessageType.WARNING, Gtk.ButtonsType.NONE)
+            dlg.set_markup("<b>{}</b>\n\n{}".format(GLib.markup_escape_text(self.APPROVAL_TITLE),
+                                                    GLib.markup_escape_text(self.APPROVAL_QUESTION)))
+            dlg.add_button("Don't compile", Gtk.ResponseType.CANCEL)
+            dlg.add_button("Compile", Gtk.ResponseType.YES)
+            dlg.set_default_response(Gtk.ResponseType.CANCEL)
+            dlg.set_title(self.APPROVAL_TITLE)
+            res = dlg.run()
+            dlg.destroy()
+            return res == Gtk.ResponseType.YES
+
         def cb_ok(self, widget=None, data=None):
+            if not self.approve_compile():
+                return False
             text_buffer = self._source_buffer
             self.text = text_buffer.get_text(text_buffer.get_start_iter(),
                                              text_buffer.get_end_iter(), True)
@@ -1080,6 +1117,12 @@ def load_asktext_gtk(use_gtk_source=None):
                 return
             if not force and not self._gui_config.get("live_preview", self.DEFAULT_LIVE_PREVIEW):
                 return
+            if self.needs_approval:
+                # Only a click on Preview (or Save) asks; opening the node or typing just says why nothing happens
+                if not force or not self.approve_compile():
+                    self._show_approval_notice()
+                    return
+                self._set_preview_error(None)
             if self._live_timer is not None:
                 GLib.source_remove(self._live_timer)
                 self._live_timer = None
@@ -1168,6 +1211,15 @@ def load_asktext_gtk(use_gtk_source=None):
                 self._live_pending = False
                 self._start_live_render()
             return False
+
+        def _show_approval_notice(self):
+            if self._preview_error_label is None:
+                return
+            self._preview_error_label.set_text(
+                "No preview yet: this node wasn't compiled by you on this computer. "
+                "Read its code, then press Preview (CTRL+P) to compile it.")
+            self._preview_error_label.set_tooltip_text(self.APPROVAL_QUESTION)
+            self._preview_error_label.show()
 
         def _set_preview_error(self, error):
             if self._preview_error_label is None:

@@ -7,6 +7,7 @@ A fork of `TexText <https://github.com/textext/textext>`__ 1.13.0 with these cha
 - **Live preview**: renders in the background a moment after you stop typing (View > Live Preview). A LaTeX error appears in red under the last good preview; the Preview button (CTRL+P) shows the full error. A preview that never finishes, such as an endless macro, is stopped after a minute, when you type on, or when you close the dialog.
 - **Auto-complete**: LaTeX commands after a backslash (``\fr`` -> ``\frac{}{}``), environments inside ``\begin{`` (with the matching ``\end``), plus commands defined in your preamble or already used in the text (View > Auto-complete LaTeX).
 - **No need to type $**: a *Math* selector (Off / Inline / Display) wraps the text in ``$...$`` or ``$\displaystyle ...$`` at compile time when it has no math delimiters of its own. Matrices, ``cases``, ``aligned`` and other environments that need math mode are wrapped too. The text is stored as you typed it, and each node remembers its mode; nodes made with stock TexText are treated as *Off*.
+- **Asks before compiling someone else's code**: nodes you compile are signed with a key kept in your TexText settings folder (``node_key``). A node without your signature isn't previewed or saved until you agree. This includes nodes made with stock TexText, with an earlier version of this fork or on another computer; saving one signs it. Recompiling from the command line doesn't ask.
 - **Word wrap** is on by default.
 
 Upstream documentation follows.
