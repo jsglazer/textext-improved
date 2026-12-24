@@ -13,10 +13,18 @@ import re
 MATH_MODES = ["off", "inline", "display"]
 DEFAULT_MATH_MODE = "inline"
 
+# Environments that only work inside math mode, so the text still needs its $...$.
+_INNER_MATH = ("array", "subarray", "aligned", "alignedat", "gathered", "multlined",
+               "matrix", "pmatrix", "bmatrix", "Bmatrix", "vmatrix", "Vmatrix",
+               "smallmatrix", "psmallmatrix", "bsmallmatrix", "Bsmallmatrix", "vsmallmatrix", "Vsmallmatrix",
+               "cases", "dcases", "rcases", "drcases")
+
 # Delimiters that mean "the user already chose math/text mode themselves".
-# An unescaped $ (covers $...$ and $$...$$), \( \[ , any \begin{...}
-# environment, and \ensuremath.
-_LATEX_DELIMITERS = re.compile(r"(?<!\\)\$|\\\(|\\\[|\\begin\s*\{|\\ensuremath\b")
+# An unescaped $ (covers $...$ and $$...$$), \( \[ , \ensuremath, and any
+# \begin{...} environment that starts math itself (align, equation, ...) or is
+# text (tabular, itemize, ...). Environments not known here count as those.
+_LATEX_DELIMITERS = re.compile(
+    r"(?<!\\)\$|\\\(|\\\[|\\begin\s*\{(?!\s*(?:%s)\*?\s*\})|\\ensuremath\b" % "|".join(_INNER_MATH))
 _TYPST_DELIMITERS = re.compile(r"(?<!\\)\$")
 
 
@@ -31,6 +39,12 @@ def has_math_delimiters(text, tex_command="pdflatex"):
     """True if the text already contains its own math (or environment) delimiters."""
     pattern = _TYPST_DELIMITERS if tex_command == "typst" else _LATEX_DELIMITERS
     return pattern.search(text) is not None
+
+
+def _closing(body, tex_command):
+    """The closing $, on a line of its own if it would otherwise end up in a comment"""
+    comment = r"//" if tex_command == "typst" else r"(?<!\\)(?:\\\\)*%"
+    return "\n$" if re.search(comment, body.splitlines()[-1]) else "$"
 
 
 def wrap(text, mode, tex_command="pdflatex"):
@@ -49,9 +63,10 @@ def wrap(text, mode, tex_command="pdflatex"):
     if has_math_delimiters(text, tex_command):
         return text
     body = text.strip()
+    end = _closing(body, tex_command)
     if tex_command == "typst":
         # Typst: "$x$" is inline, "$ x $" (spaces inside) is display.
-        return "$%s$" % body if mode == "inline" else "$ %s $" % body
+        return "$" + body + end if mode == "inline" else "$ " + body + " " + end
     if mode == "inline":
-        return "$%s$" % body
-    return "$\\displaystyle %s$" % body
+        return "$" + body + end
+    return "$\\displaystyle " + body + end

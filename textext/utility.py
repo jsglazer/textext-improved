@@ -20,6 +20,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import threading
 import re
 
 from .errors import *
@@ -238,6 +239,56 @@ class SuppressStream(object):
         self.devnull.close()
 
 
+# ---------- textext-improved: previews that can be stopped
+_command_limit = threading.local()
+
+
+class CommandLimit(object):
+    """
+    Limits the commands that one thread runs through exec_command, for the live preview:
+    each may take `timeout` seconds, and stop() ends the running one from another thread.
+    Commands outside a `with limit:` block, such as the final conversion, are not limited.
+    """
+
+    def __init__(self, timeout):
+        self.timeout = timeout
+        self._lock = threading.Lock()
+        self._process = None
+        self._stopped = False
+
+    def __enter__(self):
+        _command_limit.current = self
+        return self
+
+    def __exit__(self, *_):
+        _command_limit.current = None
+
+    def stop(self):
+        with self._lock:
+            self._stopped = True
+            if self._process is not None and self._process.poll() is None:
+                self._process.kill()
+
+    def communicate(self, process, name):
+        with self._lock:
+            self._process = process
+            if self._stopped:
+                process.kill()
+        try:
+            out, err = process.communicate(timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise TexTextCommandStopped("%s was stopped after %d seconds. Is there an endless loop in the text or "
+                                        "the preamble?" % (name, self.timeout))
+        finally:
+            with self._lock:
+                self._process = None
+        if self._stopped:
+            raise TexTextCommandStopped("%s was stopped." % name)
+        return out, err
+
+
 def exec_command(cmd, ok_return_value=0, cwd=None):
     """
     Run given command, check return value, and return
@@ -262,7 +313,8 @@ def exec_command(cmd, ok_return_value=0, cwd=None):
                              stdin=subprocess.PIPE,
                              startupinfo=info,
                              cwd=cwd)
-        out, err = p.communicate()
+        limit = getattr(_command_limit, "current", None)
+        out, err = p.communicate() if limit is None else limit.communicate(p, os.path.basename(cmd[0]))
     except OSError as err:
         raise TexTextCommandNotFound("Command %s failed: %s" % (' '.join(cmd), err))
 

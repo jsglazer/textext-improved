@@ -51,3 +51,22 @@ def test_unknown_mode_is_off():
     assert mathmode.normalize_mode(None) == "off"
     assert mathmode.normalize_mode("Inline") == "inline"
     assert mathmode.wrap("x", "bogus") == "x"
+
+
+def test_environments_that_need_math_mode_are_wrapped():
+    for name in ["pmatrix", "cases", "aligned", "array", "bmatrix*"]:
+        text = r"A = \begin{%s}a\end{%s}" % (name, name)
+        assert mathmode.wrap(text, "inline") == "$%s$" % text
+
+
+def test_environments_that_start_math_or_text_are_not_wrapped():
+    for name in ["align*", "equation", "gather", "multline", "tabular", "itemize", "tikzpicture"]:
+        text = r"\begin{%s}\begin{pmatrix}a\end{pmatrix}\end{%s}" % (name, name)
+        assert mathmode.wrap(text, "inline") == text
+
+
+def test_comment_on_the_last_line_does_not_swallow_the_closing_dollar():
+    assert mathmode.wrap("x^2 % square", "inline") == "$x^2 % square\n$"
+    assert mathmode.wrap("x % a\ny", "display") == "$\\displaystyle x % a\ny$"
+    assert mathmode.wrap(r"5\%", "inline") == r"$5\%$"
+    assert mathmode.wrap("x^2 // square", "inline", "typst") == "$x^2 // square\n$"

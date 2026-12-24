@@ -32,10 +32,11 @@ WINDOW_TITLE = "Enter LaTeX Formula - TexText"
 import os
 import sys
 import threading
+import time
 import warnings
 import traceback
 from .errors import TexTextCommandFailed
-from textext.utility import SuppressStream
+from textext.utility import CommandLimit, SuppressStream
 from . import mathmode
 from . import latex_completion
 from . import macos_front
@@ -60,6 +61,8 @@ class AskText(object):
     DEFAULT_LIVE_PREVIEW = True
     DEFAULT_AUTOCOMPLETE = True
     LIVE_PREVIEW_DELAY_MS = 600
+    LIVE_PREVIEW_TIMEOUT_S = 60  # per command; the first lualatex run builds its font list
+    LIVE_PREVIEW_PATIENCE_S = 15  # after this, new text ends a render that is still running
     FONT_SIZE = [11, 12, 14, 16]
     NEW_NODE_CONTENT = ["Empty", "InlineMath", "DisplayMath"]
     CLOSE_SHORTCUT = ["Escape", "CtrlQ", "None"]
@@ -655,6 +658,8 @@ def load_asktext_gtk(use_gtk_source=None):
             # textext-improved: live preview / completion state
             self._live_timer = None
             self._live_thread = None
+            self._live_limit = None
+            self._live_started = 0
             self._live_pending = False
             self._live_pending_dialog = False
             self._live_generation = 0
@@ -1089,11 +1094,19 @@ def load_asktext_gtk(use_gtk_source=None):
                 self._live_timer = None
             self._live_pending = False
             self._live_generation += 1  # results of a render still running are discarded
+            if self._live_thread is not None:
+                # End its compiler, and give it a moment to delete its temporary folder.
+                self._live_limit.stop()
+                self._live_thread.join(timeout=2)
 
         def _live_timer_fired(self):
             self._live_timer = None
             if self._live_thread is not None:
                 self._live_pending = True  # one render at a time; rerun with the latest text when it ends
+                if time.monotonic() - self._live_started > self.LIVE_PREVIEW_PATIENCE_S:
+                    # it is stuck, and its text is outdated anyway
+                    self._live_generation += 1
+                    self._live_limit.stop()
             else:
                 self._start_live_render()
             return False
@@ -1111,10 +1124,12 @@ def load_asktext_gtk(use_gtk_source=None):
                     self.TEX_COMMANDS[self._texcmd_cbox.get_active()].lower(),
                     self._gui_config.get("white_preview_background", self.DEFAULT_PREVIEW_WHITE_BACKGROUND),
                     self.current_math_mode)
-            self._live_thread = threading.Thread(target=self._live_render_worker, args=args, daemon=True)
+            self._live_started = time.monotonic()
+            self._live_limit = CommandLimit(self.LIVE_PREVIEW_TIMEOUT_S)
+            self._live_thread = threading.Thread(target=self._live_render_worker, args=(self._live_limit,) + args, daemon=True)
             self._live_thread.start()
 
-        def _live_render_worker(self, generation, show_dialog, text, preamble, tex_command, white_bg, math_mode):
+        def _live_render_worker(self, limit, generation, show_dialog, text, preamble, tex_command, white_bg, math_mode):
             """Runs in a worker thread: no GTK calls here, results go back via GLib.idle_add"""
             captured = {}
 
@@ -1124,7 +1139,8 @@ def load_asktext_gtk(use_gtk_source=None):
                     captured["png"] = f.read()
 
             try:
-                self._preview_callback(text, preamble, keep_png, tex_command, white_bg, math_mode=math_mode)
+                with limit:
+                    self._preview_callback(text, preamble, keep_png, tex_command, white_bg, math_mode=math_mode)
                 GLib.idle_add(self._live_render_done, generation, show_dialog, captured.get("png"), None)
             except Exception as error:
                 GLib.idle_add(self._live_render_done, generation, show_dialog, None, error)

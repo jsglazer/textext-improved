@@ -29,6 +29,11 @@ class TexTextCommandNotFound(TexTextCommandError):
     pass
 
 
+class TexTextCommandStopped(TexTextCommandError):
+    """ A preview command took too long, or its dialog was closed (textext-improved) """
+    pass
+
+
 class TexTextCommandFailed(TexTextCommandError):
 
     def __init__(self, message, return_code, stdout=None, stderr=None):
